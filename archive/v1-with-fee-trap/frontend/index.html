@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Limit Order Hook</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    background: #0a0a0f;
+    color: #e0e0e0;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    padding: 40px 16px;
+  }
+  .container { max-width: 540px; width: 100%; }
+  h1 { font-size: 20px; color: #fff; margin-bottom: 24px; }
+  .card {
+    background: #14141f;
+    border: 1px solid #2a2a3a;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  .card h2 {
+    font-size: 13px;
+    color: #888;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 14px;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 0;
+    font-size: 14px;
+  }
+  .row .label { color: #888; }
+  .row .value { color: #fff; font-weight: 500; }
+  .badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .badge.active { background: #0f3d0f; color: #4ade80; }
+  .badge.inactive { background: #3d1f0f; color: #f97316; }
+  .badge.filled { background: #0f2d3d; color: #38bdf8; }
+  .badge.ready { background: #1a1a3d; color: #a78bfa; }
+  .badge.trapped { background: #3d0f0f; color: #ef4444; }
+
+  label {
+    display: block;
+    font-size: 12px;
+    color: #888;
+    margin-bottom: 4px;
+    margin-top: 12px;
+  }
+  label:first-child { margin-top: 0; }
+  input, select {
+    width: 100%;
+    background: #0a0a0f;
+    border: 1px solid #2a2a3a;
+    border-radius: 8px;
+    padding: 10px 12px;
+    color: #fff;
+    font-size: 14px;
+    font-family: inherit;
+    outline: none;
+  }
+  input:focus, select:focus { border-color: #5b5bf0; }
+  input::placeholder { color: #444; }
+  .row-inputs {
+    display: flex;
+    gap: 12px;
+  }
+  .row-inputs > div { flex: 1; }
+  .hint { font-size: 11px; color: #555; margin-top: 2px; }
+  .token-tag {
+    display: inline-block;
+    font-size: 11px;
+    color: #a78bfa;
+    background: #1a1a2e;
+    padding: 2px 8px;
+    border-radius: 4px;
+    margin-left: 6px;
+  }
+
+  button {
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    margin-top: 16px;
+    transition: opacity 0.2s;
+  }
+  button:hover { opacity: 0.85; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-init { background: #7c3aed; color: #fff; }
+  .btn-create { background: #16a34a; color: #fff; }
+  .btn-cancel { background: #dc2626; color: #fff; }
+  .btn-claim { background: #2563eb; color: #fff; }
+  .btn-refresh { background: #333; color: #ccc; margin-top: 8px; font-size: 13px; padding: 8px; }
+
+  .status-msg {
+    margin-top: 12px;
+    padding: 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    display: none;
+  }
+  .status-msg.error { display: block; background: #2d1010; color: #f87171; }
+  .status-msg.success { display: block; background: #0d2d10; color: #4ade80; }
+  .status-msg.pending { display: block; background: #2d2d10; color: #fbbf24; }
+
+  .hidden { display: none; }
+  .addr { font-size: 12px; color: #aaa; word-break: break-all; }
+  .pool-count { font-size: 12px; color: #666; margin-top: 6px; }
+  .divider { border-top: 1px solid #2a2a3a; margin: 14px 0; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Limit Order Hook (Trap)</h1>
+
+  <!-- Wallet -->
+  <div class="card">
+    <h2>Wallet</h2>
+    <div id="walletDisconnected">
+      <span style="color:#888">Loading wallet...</span>
+    </div>
+    <div id="walletConnected" class="hidden">
+      <div class="row">
+        <span class="label">Address</span>
+        <span class="value addr" id="walletAddr"></span>
+      </div>
+      <div class="row">
+        <span class="label">Network</span>
+        <span class="value" id="walletNetwork"></span>
+      </div>
+      <div class="row">
+        <span class="label">ETH Balance</span>
+        <span class="value" id="walletBalance"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pool Config -->
+  <div class="card">
+    <h2>Pool Configuration</h2>
+    <label>Token0 Address <span class="token-tag" id="tagToken0"></span></label>
+    <input id="inputToken0" placeholder="0x..." value="0x4200000000000000000000000000000000000006">
+    <label>Token1 Address <span class="token-tag" id="tagToken1"></span></label>
+    <input id="inputToken1" placeholder="0x..." value="0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913">
+    <div class="row-inputs">
+      <div>
+        <label>Fee</label>
+        <input id="inputFee" type="text" value="8388608" readonly style="color:#666">
+        <div class="hint">Dynamic fee (0x800000)</div>
+      </div>
+      <div>
+        <label>Tick Spacing</label>
+        <input id="inputTickSpacing" type="number" value="60">
+      </div>
+    </div>
+    <div class="row" id="marketPriceRow" style="display:none;margin-top:10px">
+      <span class="label">Market Price</span>
+      <span class="value" id="marketPriceDisplay" style="text-align:right;line-height:1.4">—</span>
+    </div>
+    <button class="btn-refresh" onclick="refreshStatus()">Refresh Status</button>
+    <div class="pool-count" id="poolCount"></div>
+  </div>
+
+  <!-- Order Status -->
+  <div class="card" id="statusCard">
+    <h2>Order Status</h2>
+    <div class="row">
+      <span class="label">Pool</span>
+      <span class="value" id="poolStatus"><span class="badge inactive">-</span></span>
+    </div>
+    <div class="row">
+      <span class="label">Order</span>
+      <span class="value" id="orderStatus"><span class="badge inactive">-</span></span>
+    </div>
+    <div id="orderDetails" class="hidden">
+      <div class="row">
+        <span class="label">Price Range</span>
+        <span class="value" id="orderPriceRange"></span>
+      </div>
+      <div class="row">
+        <span class="label">Ticks</span>
+        <span class="value" id="orderTicks" style="font-size:12px;color:#666"></span>
+      </div>
+      <div class="row">
+        <span class="label">Deposit Token</span>
+        <span class="value" id="orderDepositToken"></span>
+      </div>
+      <div class="row">
+        <span class="label">Fill Threshold</span>
+        <span class="value" id="orderFillPercent"></span>
+      </div>
+    </div>
+    <div class="divider"></div>
+    <div class="row">
+      <span class="label">Owner</span>
+      <span class="value addr" id="orderOwner">-</span>
+    </div>
+    <div class="row">
+      <span class="label"><span id="lblBal0">Token0</span> Balance</span>
+      <span class="value" id="balToken0">-</span>
+    </div>
+    <div class="row">
+      <span class="label"><span id="lblBal1">Token1</span> Balance</span>
+      <span class="value" id="balToken1">-</span>
+    </div>
+    <div class="row">
+      <span class="label">Claimable (ERC-6909)</span>
+      <span class="value" id="claimableBalance">-</span>
+    </div>
+    <div class="row">
+      <span class="label">Trap</span>
+      <span class="value" id="trapStatus"><span class="badge inactive">-</span></span>
+    </div>
+    <div class="row" id="marketPriceStatusRow" style="display:none">
+      <span class="label">Market Price</span>
+      <span class="value" id="marketPriceStatus" style="font-size:13px">—</span>
+    </div>
+  </div>
+
+  <!-- Initialize Pool -->
+  <div class="card" id="initCard">
+    <h2>Initialize Pool</h2>
+    <label>Initial Price (<span id="lblInitPrice">token1 per token0</span>)</label>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input id="inputPrice" type="text" value="1" placeholder="e.g. 2000 for WETH/USDC" style="flex:1">
+      <button onclick="fillMarketPrice()" class="btn" style="width:auto;padding:8px 16px;margin:0;font-size:13px">Market</button>
+    </div>
+    <div class="hint">For equal-value tokens use 1. For WETH/USDC use ~2000.</div>
+    <button class="btn-init" id="btnInit" onclick="initPool()" disabled>Initialize Pool</button>
+    <div class="status-msg" id="initStatus"></div>
+  </div>
+
+  <!-- Create Limit Order -->
+  <div class="card" id="createCard">
+    <h2>Create Limit Order</h2>
+    <div class="row-inputs">
+      <div>
+        <label>Price Low (<span id="lblPriceLow">token1/token0</span>)</label>
+        <input id="inputPriceLow" type="text" placeholder="1.003" value="1.003">
+        <div class="hint" id="hintTickLow">tick: 60</div>
+      </div>
+      <div>
+        <label>Price High (<span id="lblPriceHigh">token1/token0</span>)</label>
+        <input id="inputPriceHigh" type="text" placeholder="1.006" value="1.006">
+        <div class="hint" id="hintTickHigh">tick: 120</div>
+      </div>
+    </div>
+    <div class="row-inputs">
+      <div style="flex:2">
+        <label>Deposit Amount</label>
+        <input id="inputAmount" type="text" placeholder="0.01" value="0.01">
+      </div>
+      <div style="flex:1">
+        <label>Token</label>
+        <select id="inputDepositToken">
+          <option value="0" id="optToken0">Token0</option>
+          <option value="1" id="optToken1">Token1</option>
+        </select>
+      </div>
+    </div>
+    <div>
+      <label>Fill Threshold %</label>
+      <input id="inputFillPercent" type="range" min="1" max="100" value="100"
+             oninput="document.getElementById('fillPercentVal').textContent = this.value + '%'"
+             style="accent-color: #5b5bf0;">
+      <div class="hint">Trigger at <span id="fillPercentVal">100%</span> of price range crossed</div>
+    </div>
+    <button class="btn-create" id="btnCreate" onclick="createOrder()" disabled>Create Limit Order</button>
+    <div class="status-msg" id="createStatus"></div>
+  </div>
+
+  <!-- Manage Order -->
+  <div class="card" id="manageCard">
+    <h2>Manage Order</h2>
+    <button class="btn-cancel" id="btnCancel" onclick="cancelOrder()" disabled>Cancel Limit Order</button>
+    <button class="btn-claim" id="btnClaim" onclick="claimTokens()" disabled>Claim Tokens</button>
+    <div class="status-msg" id="manageStatus"></div>
+  </div>
+</div>
+
+<script>
+// === CONFIG ===
+
+// Base Mainnet - multi-pool hook
+const CONFIG = {
+  chainId: 8453,
+  chainName: "Base",
+  rpc: "https://base-rpc.publicnode.com",
+  hook: "0x28eA7b4F1aE7350be377C8761fAce53aD3555AC0",
+  poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+  explorer: "https://basescan.org",
+  privateKey: "", // SET YOUR PRIVATE KEY HERE
+};
+
+// Base Sepolia (testnet) - multi-pool hook
+// const CONFIG = {
+//   chainId: 84532,
+//   chainName: "Base Sepolia",
+//   rpc: "https://sepolia.base.org",
+//   hook: "0x05e747412f2B8ce70B4Fd06EcEb2CdA236dE1a40",
+//   poolManager: "0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408",
+//   explorer: "https://sepolia.basescan.org",
+//   privateKey: "", // SET YOUR PRIVATE KEY HERE
+// };
+
+const HOOK_ABI = [
+  "function initializePool(tuple(address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) key, uint160 sqrtPriceX96) external returns (int24)",
+  "function deposit(tuple(address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) key, int24 tickLower, int24 tickUpper, uint128 liquidityAmount, uint8 fillPercent) external",
+  "function withdraw(tuple(address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) key) external",
+  "function claim(tuple(address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) key) external",
+  "function owner() view returns (address)",
+  "function hasOrder(bytes32 poolId) view returns (bool)",
+  "function orders(bytes32 poolId) view returns (int24 tickLower, int24 tickUpper, bool exists, bool depositIsToken0, uint8 fillPercent)",
+  "function getPoolCount() view returns (uint256)",
+  "function getPoolId(uint256 index) view returns (bytes32)",
+  "function poolManager() view returns (address)",
+  "function trapTriggered(bytes32 poolId) view returns (bool)",
+  "function normalFee() view returns (uint24)",
+  "function setNormalFee(uint24 fee) external",
+  "function getSwapFee(bytes32 poolId, bool zeroForOne) view returns (uint24)",
+];
+
+const ERC20_ABI = [
+  "function balanceOf(address) view returns (uint256)",
+  "function approve(address spender, uint256 amount) returns (bool)",
+  "function allowance(address owner, address spender) view returns (uint256)",
+  "function symbol() view returns (string)",
+  "function decimals() view returns (uint8)",
+];
+
+const PM_ABI = [
+  "function balanceOf(address owner, uint256 id) view returns (uint256)",
+];
+
+const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
+const MC_ABI = [
+  "function aggregate3(tuple(address target, bool allowFailure, bytes callData)[] calls) view returns (tuple(bool success, bytes returnData)[])",
+];
+
+// Interfaces for encoding/decoding multicall
+const hookIface = new ethers.utils.Interface(HOOK_ABI);
+const erc20Iface = new ethers.utils.Interface(ERC20_ABI);
+const pmIface = new ethers.utils.Interface(PM_ABI);
+
+let provider, signer, userAddress;
+let hookContract, pmContract, mcContract;
+
+// Token metadata - auto-fetched from contracts
+let tokenMeta = {
+  token0: { decimals: 18, symbol: "TK0", loaded: false },
+  token1: { decimals: 18, symbol: "TK1", loaded: false },
+};
+
+// === INIT ===
+
+async function init() {
+  try {
+    provider = new ethers.providers.JsonRpcProvider(CONFIG.rpc);
+    const wallet = new ethers.Wallet(CONFIG.privateKey, provider);
+    signer = wallet;
+    userAddress = wallet.address;
+
+    hookContract = new ethers.Contract(CONFIG.hook, HOOK_ABI, signer);
+    pmContract = new ethers.Contract(CONFIG.poolManager, PM_ABI, provider);
+    mcContract = new ethers.Contract(MULTICALL3, MC_ABI, provider);
+
+    const balance = await provider.getBalance(userAddress);
+    document.getElementById("walletDisconnected").classList.add("hidden");
+    document.getElementById("walletConnected").classList.remove("hidden");
+    document.getElementById("walletAddr").textContent = userAddress;
+    document.getElementById("walletNetwork").textContent = CONFIG.chainName;
+    document.getElementById("walletBalance").textContent = parseFloat(ethers.utils.formatEther(balance)).toFixed(5) + " ETH";
+
+    document.getElementById("btnInit").disabled = false;
+    document.getElementById("btnCreate").disabled = false;
+
+    // Fetch token info, market prices, then refresh
+    await fetchTokenInfo();
+    fetchMarketPrices(); // don't await — load in background
+    await refreshStatus();
+  } catch (err) {
+    console.error(err);
+    document.getElementById("walletDisconnected").innerHTML = '<span style="color:#f87171">Error: ' + err.message + '</span>';
+  }
+}
+
+window.addEventListener("load", init);
+
+// === TOKEN INFO ===
+
+async function fetchTokenInfo() {
+  if (!mcContract) return;
+  const t0 = document.getElementById("inputToken0").value.trim();
+  const t1 = document.getElementById("inputToken1").value.trim();
+  if (!t0 || !t1) return;
+
+  const results = await mcContract.aggregate3([
+    { target: t0, allowFailure: true, callData: erc20Iface.encodeFunctionData("decimals") },
+    { target: t0, allowFailure: true, callData: erc20Iface.encodeFunctionData("symbol") },
+    { target: t1, allowFailure: true, callData: erc20Iface.encodeFunctionData("decimals") },
+    { target: t1, allowFailure: true, callData: erc20Iface.encodeFunctionData("symbol") },
+  ]);
+
+  const dec0 = results[0].success ? erc20Iface.decodeFunctionResult("decimals", results[0].returnData)[0] : 18;
+  const sym0 = results[1].success ? erc20Iface.decodeFunctionResult("symbol", results[1].returnData)[0] : "TK0";
+  const dec1 = results[2].success ? erc20Iface.decodeFunctionResult("decimals", results[2].returnData)[0] : 18;
+  const sym1 = results[3].success ? erc20Iface.decodeFunctionResult("symbol", results[3].returnData)[0] : "TK1";
+
+  tokenMeta.token0 = { decimals: dec0, symbol: sym0, loaded: true };
+  tokenMeta.token1 = { decimals: dec1, symbol: sym1, loaded: true };
+
+  updateTokenLabels();
+  updateTickHints();
+}
+
+function updateTokenLabels() {
+  const s0 = tokenMeta.token0.symbol;
+  const s1 = tokenMeta.token1.symbol;
+  const d0 = tokenMeta.token0.decimals;
+  const d1 = tokenMeta.token1.decimals;
+
+  document.getElementById("tagToken0").textContent = s0 + " (" + d0 + " dec)";
+  document.getElementById("tagToken1").textContent = s1 + " (" + d1 + " dec)";
+  document.getElementById("lblBal0").textContent = s0;
+  document.getElementById("lblBal1").textContent = s1;
+  document.getElementById("lblInitPrice").textContent = s1 + " per " + s0;
+  document.getElementById("lblPriceLow").textContent = s1 + "/" + s0;
+  document.getElementById("lblPriceHigh").textContent = s1 + "/" + s0;
+  document.getElementById("optToken0").textContent = s0;
+  document.getElementById("optToken1").textContent = s1;
+}
+
+// Auto-fetch when token addresses change
+document.getElementById("inputToken0").addEventListener("change", () => { fetchTokenInfo(); fetchMarketPrices(); });
+document.getElementById("inputToken1").addEventListener("change", () => { fetchTokenInfo(); fetchMarketPrices(); });
+
+// === MARKET PRICE (CoinGecko) ===
+
+const COINGECKO_CHAIN = "base"; // CoinGecko asset platform ID
+let marketPrices = { token0usd: null, token1usd: null, pairPrice: null };
+
+async function fetchTokenPriceUSD(tokenAddress) {
+  try {
+    const url = `https://api.coingecko.com/api/v3/simple/token_price/${COINGECKO_CHAIN}?contract_addresses=${tokenAddress}&vs_currencies=usd`;
+    const resp = await fetch(url);
+    const json = await resp.json();
+    const key = tokenAddress.toLowerCase();
+    if (json[key] && json[key].usd) return json[key].usd;
+    return null;
+  } catch (e) {
+    console.warn("CoinGecko price fetch failed:", e);
+    return null;
+  }
+}
+
+async function fetchMarketPrices() {
+  const addr0 = document.getElementById("inputToken0").value.trim();
+  const addr1 = document.getElementById("inputToken1").value.trim();
+  if (!addr0 || !addr1) return;
+
+  const el = document.getElementById("marketPriceDisplay");
+  const row = document.getElementById("marketPriceRow");
+  if (el) el.textContent = "loading...";
+  if (row) row.style.display = "";
+
+  const [p0, p1] = await Promise.all([fetchTokenPriceUSD(addr0), fetchTokenPriceUSD(addr1)]);
+  marketPrices.token0usd = p0;
+  marketPrices.token1usd = p1;
+
+  if (p0 && p1 && p1 > 0) {
+    marketPrices.pairPrice = p0 / p1;
+    const s0 = tokenMeta.token0.symbol || "Token0";
+    const s1 = tokenMeta.token1.symbol || "Token1";
+    if (el) el.innerHTML =
+      `1 ${s0} = ${formatPrice(marketPrices.pairPrice)} ${s1}` +
+      `<br><span style="color:#666;font-size:12px">${s0} $${p0.toFixed(2)} · ${s1} $${p1.toFixed(4)}</span>`;
+  } else {
+    marketPrices.pairPrice = null;
+    if (el) el.textContent = "unavailable";
+  }
+}
+
+async function fillMarketPrice() {
+  if (!marketPrices.pairPrice) await fetchMarketPrices();
+  if (marketPrices.pairPrice) {
+    document.getElementById("inputPrice").value = marketPrices.pairPrice.toPrecision(8);
+    showStatus("initStatus", `Market price: ${formatPrice(marketPrices.pairPrice)}`, false);
+  } else {
+    showStatus("initStatus", "Could not fetch market price", true);
+  }
+}
+
+// === PRICE <-> TICK CONVERSION ===
+
+function priceToTick(price, dec0, dec1) {
+  // In Uniswap V4: rawPrice = 1.0001^tick
+  // humanPrice = rawPrice * 10^(dec0 - dec1)
+  // So: rawPrice = humanPrice * 10^(dec1 - dec0)
+  // tick = log(rawPrice) / log(1.0001)
+  const rawPrice = price * Math.pow(10, dec1 - dec0);
+  if (rawPrice <= 0) return 0;
+  return Math.round(Math.log(rawPrice) / Math.log(1.0001));
+}
+
+function tickToPrice(tick, dec0, dec1) {
+  // humanPrice = 1.0001^tick * 10^(dec0 - dec1)
+  return Math.pow(1.0001, tick) * Math.pow(10, dec0 - dec1);
+}
+
+function alignTickDown(tick, spacing) {
+  return Math.floor(tick / spacing) * spacing;
+}
+
+function alignTickUp(tick, spacing) {
+  return Math.ceil(tick / spacing) * spacing;
+}
+
+function formatPrice(p) {
+  if (p >= 1000) return p.toFixed(2);
+  if (p >= 1) return p.toFixed(6);
+  if (p >= 0.0001) return p.toFixed(8);
+  return p.toExponential(4);
+}
+
+// Update tick hints when price inputs change
+function updateTickHints() {
+  const d0 = tokenMeta.token0.decimals;
+  const d1 = tokenMeta.token1.decimals;
+  const spacing = parseInt(document.getElementById("inputTickSpacing").value) || 60;
+
+  const pLow = parseFloat(document.getElementById("inputPriceLow").value);
+  const pHigh = parseFloat(document.getElementById("inputPriceHigh").value);
+
+  if (!isNaN(pLow) && pLow > 0) {
+    const rawTick = priceToTick(pLow, d0, d1);
+    const aligned = alignTickDown(rawTick, spacing);
+    const actualPrice = tickToPrice(aligned, d0, d1);
+    document.getElementById("hintTickLow").textContent = "tick: " + aligned + " (actual: " + formatPrice(actualPrice) + ")";
+  }
+  if (!isNaN(pHigh) && pHigh > 0) {
+    const rawTick = priceToTick(pHigh, d0, d1);
+    const aligned = alignTickUp(rawTick, spacing);
+    const actualPrice = tickToPrice(aligned, d0, d1);
+    document.getElementById("hintTickHigh").textContent = "tick: " + aligned + " (actual: " + formatPrice(actualPrice) + ")";
+  }
+}
+
+// Compute liquidity from human token amount + tick range
+function tokenAmountToLiquidity(amount, decimals, tickLower, tickUpper, isToken0) {
+  const rawAmount = amount * Math.pow(10, decimals);
+  const sqrtPL = Math.pow(1.0001, tickLower / 2);
+  const sqrtPU = Math.pow(1.0001, tickUpper / 2);
+  let liquidity;
+  if (isToken0) {
+    // L = amount0 * sqrtPL * sqrtPU / (sqrtPU - sqrtPL)
+    liquidity = rawAmount * sqrtPL * sqrtPU / (sqrtPU - sqrtPL);
+  } else {
+    // L = amount1 / (sqrtPU - sqrtPL)
+    liquidity = rawAmount / (sqrtPU - sqrtPL);
+  }
+  return Math.floor(Math.abs(liquidity));
+}
+
+document.getElementById("inputPriceLow").addEventListener("input", updateTickHints);
+document.getElementById("inputPriceHigh").addEventListener("input", updateTickHints);
+document.getElementById("inputTickSpacing").addEventListener("input", updateTickHints);
+
+// === HELPERS ===
+
+function getPoolKey() {
+  let t0 = document.getElementById("inputToken0").value.trim();
+  let t1 = document.getElementById("inputToken1").value.trim();
+  if (t0.toLowerCase() > t1.toLowerCase()) {
+    [t0, t1] = [t1, t0];
+    document.getElementById("inputToken0").value = t0;
+    document.getElementById("inputToken1").value = t1;
+  }
+  return {
+    currency0: t0,
+    currency1: t1,
+    fee: parseInt(document.getElementById("inputFee").value),
+    tickSpacing: parseInt(document.getElementById("inputTickSpacing").value),
+    hooks: CONFIG.hook,
+  };
+}
+
+function computePoolId(key) {
+  return ethers.utils.keccak256(
+    ethers.utils.defaultAbiCoder.encode(
+      ["address", "address", "uint24", "int24", "address"],
+      [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks]
+    )
+  );
+}
+
+function poolKeyToArray(key) {
+  return [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks];
+}
+
+function showStatus(elId, msg, type) {
+  const el = document.getElementById(elId);
+  el.className = "status-msg " + type;
+  el.textContent = msg;
+}
+
+function priceToSqrtPriceX96(price, dec0, dec1) {
+  const decDiff = dec1 - dec0;
+  const rawPrice = price * Math.pow(10, decDiff);
+  const sqrtRaw = Math.sqrt(rawPrice);
+  const Q96 = ethers.BigNumber.from("79228162514264337593543950336");
+  const SCALE = 1e15;
+  const sqrtScaled = Math.round(sqrtRaw * SCALE);
+  if (sqrtScaled === 0) return ethers.BigNumber.from(0);
+  return Q96.mul(ethers.BigNumber.from(sqrtScaled.toString())).div(ethers.BigNumber.from(SCALE.toString()));
+}
+
+// === REFRESH STATUS ===
+
+async function refreshStatus() {
+  if (!hookContract) return;
+  try {
+    const key = getPoolKey();
+    const poolId = computePoolId(key);
+    const d0 = tokenMeta.token0.decimals;
+    const d1 = tokenMeta.token1.decimals;
+    const s0 = tokenMeta.token0.symbol;
+    const s1 = tokenMeta.token1.symbol;
+
+    const id0 = ethers.BigNumber.from(key.currency0);
+    const id1 = ethers.BigNumber.from(key.currency1);
+
+    const results = await mcContract.aggregate3([
+      { target: CONFIG.hook, allowFailure: false, callData: hookIface.encodeFunctionData("owner") },
+      { target: CONFIG.hook, allowFailure: false, callData: hookIface.encodeFunctionData("getPoolCount") },
+      { target: CONFIG.hook, allowFailure: false, callData: hookIface.encodeFunctionData("orders", [poolId]) },
+      { target: CONFIG.poolManager, allowFailure: true, callData: pmIface.encodeFunctionData("balanceOf", [CONFIG.hook, id0]) },
+      { target: CONFIG.poolManager, allowFailure: true, callData: pmIface.encodeFunctionData("balanceOf", [CONFIG.hook, id1]) },
+      { target: key.currency0, allowFailure: true, callData: erc20Iface.encodeFunctionData("balanceOf", [userAddress]) },
+      { target: key.currency1, allowFailure: true, callData: erc20Iface.encodeFunctionData("balanceOf", [userAddress]) },
+      { target: CONFIG.hook, allowFailure: true, callData: hookIface.encodeFunctionData("trapTriggered", [poolId]) },
+    ]);
+
+    const owner = hookIface.decodeFunctionResult("owner", results[0].returnData)[0];
+    const poolCount = hookIface.decodeFunctionResult("getPoolCount", results[1].returnData)[0];
+    const orderData = hookIface.decodeFunctionResult("orders", results[2].returnData);
+    const claimable0 = results[3].success ? pmIface.decodeFunctionResult("balanceOf", results[3].returnData)[0] : ethers.BigNumber.from(0);
+    const claimable1 = results[4].success ? pmIface.decodeFunctionResult("balanceOf", results[4].returnData)[0] : ethers.BigNumber.from(0);
+    const bal0 = results[5].success ? erc20Iface.decodeFunctionResult("balanceOf", results[5].returnData)[0] : null;
+    const bal1 = results[6].success ? erc20Iface.decodeFunctionResult("balanceOf", results[6].returnData)[0] : null;
+    const isTrapActive = results[7].success ? hookIface.decodeFunctionResult("trapTriggered", results[7].returnData)[0] : false;
+
+    document.getElementById("poolCount").textContent = "Pools tracked: " + poolCount.toString();
+
+    const hasOrd = orderData.exists;
+    const hasClaimable = claimable0.gt(0) || claimable1.gt(0);
+
+    const poolStatusEl = document.getElementById("poolStatus");
+    const orderStatusEl = document.getElementById("orderStatus");
+    const detailsEl = document.getElementById("orderDetails");
+
+    const trapStatusEl = document.getElementById("trapStatus");
+
+    if (hasOrd) {
+      poolStatusEl.innerHTML = '<span class="badge active">Initialized</span>';
+      orderStatusEl.innerHTML = '<span class="badge active">Active</span>';
+      detailsEl.classList.remove("hidden");
+
+      const pLow = tickToPrice(orderData.tickLower, d0, d1);
+      const pHigh = tickToPrice(orderData.tickUpper, d0, d1);
+      document.getElementById("orderPriceRange").textContent = formatPrice(pLow) + " - " + formatPrice(pHigh) + " " + s1 + "/" + s0;
+      document.getElementById("orderTicks").textContent = orderData.tickLower + " → " + orderData.tickUpper;
+      document.getElementById("orderDepositToken").textContent = orderData.depositIsToken0 ? s0 : s1;
+      document.getElementById("orderFillPercent").textContent = orderData.fillPercent + "%";
+
+      document.getElementById("btnCancel").disabled = false;
+      document.getElementById("btnClaim").disabled = true;
+      document.getElementById("btnCreate").disabled = true;
+    } else if (isTrapActive || hasClaimable) {
+      poolStatusEl.innerHTML = '<span class="badge active">Initialized</span>';
+      if (isTrapActive) {
+        orderStatusEl.innerHTML = '<span class="badge trapped">Filled - Trap Active</span>';
+      } else {
+        orderStatusEl.innerHTML = '<span class="badge filled">Filled - Claim available</span>';
+      }
+      detailsEl.classList.add("hidden");
+      document.getElementById("btnCancel").disabled = true;
+      document.getElementById("btnClaim").disabled = false;
+      document.getElementById("btnCreate").disabled = true;
+    } else {
+      poolStatusEl.innerHTML = '<span class="badge ready">Check pair config</span>';
+      orderStatusEl.innerHTML = '<span class="badge inactive">No active order</span>';
+      detailsEl.classList.add("hidden");
+      document.getElementById("btnCancel").disabled = true;
+      document.getElementById("btnClaim").disabled = true;
+      document.getElementById("btnCreate").disabled = false;
+    }
+
+    if (isTrapActive) {
+      trapStatusEl.innerHTML = '<span class="badge trapped">Active (99.9999% fee on bounce-back)</span>';
+    } else {
+      trapStatusEl.innerHTML = '<span class="badge inactive">Inactive</span>';
+    }
+
+    document.getElementById("orderOwner").textContent = owner.slice(0, 6) + "..." + owner.slice(-4);
+
+    if (hasClaimable) {
+      const c0 = parseFloat(ethers.utils.formatUnits(claimable0, d0)).toFixed(6);
+      const c1 = parseFloat(ethers.utils.formatUnits(claimable1, d1)).toFixed(6);
+      document.getElementById("claimableBalance").textContent = c0 + " " + s0 + " / " + c1 + " " + s1;
+    } else {
+      document.getElementById("claimableBalance").textContent = "None";
+    }
+
+    if (bal0 !== null && bal1 !== null) {
+      document.getElementById("balToken0").textContent = parseFloat(ethers.utils.formatUnits(bal0, d0)).toFixed(6) + " " + s0;
+      document.getElementById("balToken1").textContent = parseFloat(ethers.utils.formatUnits(bal1, d1)).toFixed(6) + " " + s1;
+    } else {
+      document.getElementById("balToken0").textContent = "-";
+      document.getElementById("balToken1").textContent = "-";
+    }
+    // Show market price in status section
+    const mpRow = document.getElementById("marketPriceStatusRow");
+    const mpEl = document.getElementById("marketPriceStatus");
+    if (marketPrices.pairPrice) {
+      mpRow.style.display = "";
+      mpEl.textContent = "1 " + s0 + " = " + formatPrice(marketPrices.pairPrice) + " " + s1;
+    } else {
+      mpRow.style.display = "none";
+    }
+
+  } catch (err) {
+    console.error("Status refresh failed:", err);
+  }
+}
+
+// === INITIALIZE POOL ===
+
+async function initPool() {
+  const statusEl = "initStatus";
+  try {
+    showStatus(statusEl, "Computing sqrtPriceX96...", "pending");
+    const key = getPoolKey();
+    const price = parseFloat(document.getElementById("inputPrice").value);
+    const d0 = tokenMeta.token0.decimals;
+    const d1 = tokenMeta.token1.decimals;
+    const sqrtPriceX96 = priceToSqrtPriceX96(price, d0, d1);
+
+    showStatus(statusEl, "Initializing pool...", "pending");
+    const tx = await hookContract.initializePool(
+      poolKeyToArray(key),
+      sqrtPriceX96,
+      { gasLimit: 500000 }
+    );
+    showStatus(statusEl, "Tx sent: " + tx.hash.slice(0, 14) + "...", "pending");
+    await tx.wait();
+    showStatus(statusEl, "Pool initialized!", "success");
+    await refreshStatus();
+  } catch (err) {
+    console.error(err);
+    showStatus(statusEl, "Error: " + (err.reason || err.message), "error");
+  }
+}
+
+// === CREATE ORDER ===
+
+async function createOrder() {
+  const statusEl = "createStatus";
+  try {
+    showStatus(statusEl, "Preparing...", "pending");
+    const key = getPoolKey();
+    const d0 = tokenMeta.token0.decimals;
+    const d1 = tokenMeta.token1.decimals;
+    const spacing = key.tickSpacing;
+
+    // Convert prices to ticks
+    const priceLow = parseFloat(document.getElementById("inputPriceLow").value);
+    const priceHigh = parseFloat(document.getElementById("inputPriceHigh").value);
+    const tickLower = alignTickDown(priceToTick(priceLow, d0, d1), spacing);
+    const tickUpper = alignTickUp(priceToTick(priceHigh, d0, d1), spacing);
+    const amount = parseFloat(document.getElementById("inputAmount").value);
+    const isToken0 = document.getElementById("inputDepositToken").value === "0";
+    const decimals = isToken0 ? d0 : d1;
+    const liquidity = tokenAmountToLiquidity(amount, decimals, tickLower, tickUpper, isToken0).toString();
+
+    // Approve tokens
+    showStatus(statusEl, "Checking approvals...", "pending");
+    const tok0 = new ethers.Contract(key.currency0, ERC20_ABI, signer);
+    const tok1 = new ethers.Contract(key.currency1, ERC20_ABI, signer);
+    const allowance0 = await tok0.allowance(userAddress, CONFIG.hook);
+    const allowance1 = await tok1.allowance(userAddress, CONFIG.hook);
+    if (allowance0.lt(ethers.constants.MaxUint256.div(2))) {
+      showStatus(statusEl, "Approving " + tokenMeta.token0.symbol + "...", "pending");
+      const tx = await tok0.approve(CONFIG.hook, ethers.constants.MaxUint256);
+      await tx.wait();
+    }
+    if (allowance1.lt(ethers.constants.MaxUint256.div(2))) {
+      showStatus(statusEl, "Approving " + tokenMeta.token1.symbol + "...", "pending");
+      const tx = await tok1.approve(CONFIG.hook, ethers.constants.MaxUint256);
+      await tx.wait();
+    }
+
+    const fillPercent = parseInt(document.getElementById("inputFillPercent").value);
+    showStatus(statusEl, "Creating order (ticks " + tickLower + " → " + tickUpper + ", fill " + fillPercent + "%)...", "pending");
+    const tx = await hookContract.deposit(
+      poolKeyToArray(key),
+      tickLower,
+      tickUpper,
+      liquidity,
+      fillPercent,
+      { gasLimit: 500000 }
+    );
+    showStatus(statusEl, "Tx sent: " + tx.hash.slice(0, 14) + "...", "pending");
+    await tx.wait();
+    showStatus(statusEl, "Limit order created!", "success");
+    await refreshStatus();
+  } catch (err) {
+    console.error(err);
+    showStatus(statusEl, "Error: " + (err.reason || err.message), "error");
+  }
+}
+
+// === CANCEL ORDER ===
+
+async function cancelOrder() {
+  const statusEl = "manageStatus";
+  try {
+    showStatus(statusEl, "Cancelling order...", "pending");
+    const key = getPoolKey();
+    const tx = await hookContract.withdraw(
+      poolKeyToArray(key),
+      { gasLimit: 500000 }
+    );
+    showStatus(statusEl, "Tx sent: " + tx.hash.slice(0, 14) + "...", "pending");
+    await tx.wait();
+    showStatus(statusEl, "Order cancelled.", "success");
+    await refreshStatus();
+  } catch (err) {
+    console.error(err);
+    showStatus(statusEl, "Error: " + (err.reason || err.message), "error");
+  }
+}
+
+// === CLAIM TOKENS ===
+
+async function claimTokens() {
+  const statusEl = "manageStatus";
+  try {
+    showStatus(statusEl, "Claiming tokens...", "pending");
+    const key = getPoolKey();
+    const tx = await hookContract.claim(
+      poolKeyToArray(key),
+      { gasLimit: 500000 }
+    );
+    showStatus(statusEl, "Tx sent: " + tx.hash.slice(0, 14) + "...", "pending");
+    await tx.wait();
+    showStatus(statusEl, "Tokens claimed!", "success");
+    await refreshStatus();
+  } catch (err) {
+    console.error(err);
+    showStatus(statusEl, "Error: " + (err.reason || err.message), "error");
+  }
+}
+</script>
+</body>
+</html>
